@@ -6,6 +6,8 @@ Private, asynchronous image and video compression built as a stateful cloud-nati
 **Live Deployment:** [https://fastzip1779.site](https://fastzip1779.site)  
 **Repository:** [https://github.com/NatMartini/fastzip1779](https://github.com/NatMartini/fastzip1779)
 
+[Demo video (MP4, 4 min 16 s)](docs/demo/FastZip-Live-Demo.mp4) · [Chapters](#video-demo)
+
 ---
 
 ## Team Information
@@ -75,7 +77,7 @@ PostgreSQL → pg_dump → age public-key encryption → separate private backup
 
 **Key architectural tradeoffs:**
 
-- **PostgreSQL queue vs. Redis/RabbitMQ:** Using PostgreSQL `FOR UPDATE SKIP LOCKED` with 60-second leases (renewed every 10 seconds), up to three retry attempts, and attempt-specific output keys avoids operating an extra broker while guaranteeing **at-least-once** processing with a **single accepted publication** (stale workers cannot overwrite newer attempts).
+- **PostgreSQL queue vs. Redis/RabbitMQ:** Using PostgreSQL `FOR UPDATE SKIP LOCKED` with 60-second leases (renewed every 10 seconds), up to three total attempts per job, and attempt-specific output keys avoids operating an extra broker while guaranteeing **at-least-once** processing with a **single accepted publication** (stale workers cannot overwrite newer attempts).
 - **Single-manager Swarm vs. two managers:** A two-manager Raft cluster cannot tolerate losing either manager anyway. Pinning PostgreSQL and the Swarm manager to Droplet A accepts manager-loss downtime and mitigates data loss via off-node encrypted backups and fresh-database restore.
 - **VPC overlay networking:** Swarm overlay traffic uses an **unencrypted** overlay restricted to the private DigitalOcean VPC between the two nodes, after IPsec ESP overlay encryption (`encrypted: "true"`) caused cross-node connectivity issues under DigitalOcean Cloud Firewall rules (which only cover ICMP, TCP, and UDP). External client traffic remains protected by Caddy HTTPS, and Spaces/backup transfers use TLS plus `age` encryption.
 
@@ -99,7 +101,7 @@ File history and original downloads use the same filename. FastZip removes direc
 | Input | Limits (Binary MiB) | Output |
 | --- | --- | --- |
 | JPEG / static PNG | 20 MiB, 25 million pixels | WebP (alpha preserved, EXIF stripped) |
-| MP4 | 100 MiB, 120 seconds, ≤ 1920×1080 or 1080×1920 | H.264 + AAC MP4 |
+| MP4 | 100 MiB, 120 seconds, ≤ 1920×1080 or 1080×1920 | H.264 MP4 with AAC audio when the input has an audio track |
 
 | Preset | WebP Quality | H.264 CRF |
 | --- | ---: | ---: |
@@ -168,6 +170,8 @@ docker compose up --build -d
 
 Open **http://localhost:8080** (if port `8080` is busy, set `FASTZIP_PORT=8088` in `.env` and open `http://localhost:8088`). The local MinIO console runs on `http://localhost:9001` with the credentials in `.env`; PostgreSQL is intentionally not exposed to the host.
 
+To enable hourly backups locally, set `BACKUP_AGE_RECIPIENT` in `.env` to your `age` public key, then start the optional backup service with `docker compose --profile backup up --build -d backup`. [Local backup setup](docs/recovery.md#enable-locally)
+
 ```sh
 # Provision a local admin account
 docker compose exec api fastzip create-admin admin@example.com
@@ -199,20 +203,19 @@ PostgreSQL setup, run commands, and recorded results.
 
 #### Boundary and Failure-Case Regression Tests
 
-On November 23, 2026, GitHub Actions passed all **232 backend tests** on PostgreSQL 17
-for `main` commit `91573e0`. The frontend build and Compose smoke checks also
-passed, including the MinIO upload and download, signed-link expiry, and encrypted
-backup and restore. [Checks #21](https://github.com/NatMartini/fastzip1779/actions/runs/45117198295) · [Test log](https://github.com/NatMartini/fastzip1779/actions/runs/45117198295/job/137502624689)
+At commit `2a5e057`, pytest collects **245 backend tests**. Release #17 passed the
+suite on PostgreSQL 17, built the frontend, and verified a MinIO upload and download,
+signed-link expiry, and encrypted backup and restore in Compose. It published all four
+images to GHCR and skipped the production deployment. [Test job](https://github.com/NatMartini/fastzip1779/actions/runs/45320716958/job/138198305101) · [Release #17](https://github.com/NatMartini/fastzip1779/actions/runs/45320716958)
 
-For image publication and deployment status for this commit, see [Release #14](https://github.com/NatMartini/fastzip1779/actions/runs/45117198192).
-
-The six suites below cover **110** of the 232 tests, including ten filename cases.
-Counts include each parameterized case.
+The six suites below cover **113 cases**, counting each parameterized input separately.
+Another ten cover bucket initialization from the CLI and Compose, including region selection,
+concurrent creation, and startup retries. [Storage initialization tests](tests/test_storage_init.py)
 
 | Suite | Cases | Coverage |
 | --- | ---: | --- |
 | [`test_media_boundaries.py`](tests/test_media_boundaries.py) | 47 | Image sizes just below/at/above 20 MiB; video sizes below/at/above 100 MiB; 25 MP image boundaries; 120-second duration and landscape/portrait 1080p boundaries; zero/multiple video streams; non-finite durations; FFprobe timeout, process failure, invalid JSON, null/missing/wrong-shaped fields; truncated JPEG; encoding timeout and retry without losing the original |
-| [`test_api_boundaries.py`](tests/test_api_boundaries.py) | 28 | Password lengths 11/12/128/129; missing/invalid credentials; case-normalized duplicate registration; malformed UUID, pagination and download kind; file-signature detection despite forged MIME/extension; FFprobe failures returning 422 without objects/jobs; missing download objects; equal-size original fallback |
+| [`test_api_boundaries.py`](tests/test_api_boundaries.py) | 31 | Covers password lengths 11/12/128/129, missing or invalid credentials, and duplicate emails with different casing. Checks UUIDs, pagination, download kinds, forged MIME types and extensions, FFprobe failures (422 with no stored object or job), and missing download objects. Exercises original/result selection across history, job details, and downloads. |
 | [`test_rate_limit_boundaries.py`](tests/test_rate_limit_boundaries.py) | 6 | Last allowed attempt; rejection before the window ends; reset at the exact next window; `Retry-After`; eight concurrent database connections sharing one quota; registration reset; login limits across IPs and email case |
 | [`test_cli_admin_boundaries.py`](tests/test_cli_admin_boundaries.py) | 13 | Creating an admin with a 12- or 128-character password permits HTTP login and admin access. Rejection cases cover lengths 11/129, mismatched confirmation, invalid email, duplicate accounts, and EOF or Ctrl+C at either password prompt. |
 | [`test_password_boundaries.py`](tests/test_password_boundaries.py) | 6 | Invalid login password lengths preserving the current session; safe rejection of damaged stored hashes; successful login upgrading an outdated Argon2 hash |
@@ -324,13 +327,15 @@ On the restored release, UID `10001` created, read, and deleted a temporary file
 
 ## Video Demo
 
-> **TODO (Team Action Required before December 5, 2026):** Insert the URL to our 2–5 minute team-narrated video demo here (must use team members' own voices; AI-generated voiceover is not permitted).
+The silent recording uses English on-screen captions. It starts on the public FastZip site and switches to an isolated two-node Swarm for the operator dashboard and infrastructure checks. [Download the MP4 (4 min 16 s, 15.7 MiB)](docs/demo/FastZip-Live-Demo.mp4?raw=true)
 
-The demo will showcase:
-1. End-to-end user workflow on the live deployment ([https://fastzip1779.site](https://fastzip1779.site)): registration, image/video upload, preset compression, size savings, and private signed download.
-2. Core cloud infrastructure: Docker containers, PostgreSQL state persistence on the DigitalOcean Volume across container restart, and Docker Swarm service replication/load balancing.
-3. Monitoring & observability: Admin Portal telemetry, DigitalOcean Droplet metrics/alerts, worker heartbeats, and structured error logs.
-4. Advanced features: Security controls, GitHub Actions CI/CD release pipeline, and encrypted backup/restore.
+| Start | What to watch |
+| --- | --- |
+| 0:00 | Register and compress `Bunny-Trailer.mp4` with the **Balanced** preset. |
+| 1:30 | Download the result from **File history**. The trailer shrinks from 10.5 MiB to 1.8 MiB (83.2% smaller). |
+| 1:43 | Play the downloaded MP4 locally. |
+| 1:54 | Inspect the queue, worker heartbeats, and latest backup in **Administration**. |
+| 2:17 | Scale from two workers to four, then replace the PostgreSQL container. The saved job is still accessible and the downloaded file has the same SHA-256 checksum. |
 
 ---
 
