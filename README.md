@@ -23,13 +23,9 @@ Private, asynchronous image and video compression built as a stateful cloud-nati
 
 ## Motivation
 
-Photos and short screen recordings are essential for coursework, demos, and everyday sharing, yet raw media frequently exceeds platform attachment limits (for example, Gmail's 25 MB limit or course submission caps). Target users—especially students submitting recorded demos or assignments from lightweight laptops or mobile devices—face clear drawbacks with existing options:
+Photos and short screen recordings used for coursework, demos, and sharing often exceed attachment limits (e.g., Gmail's 25 MB limit). Students on lightweight laptops or mobile devices face three drawbacks: desktop encoders require installation and local CPU resources; public online compressors may have opaque retention policies; and browser encoders are constrained by device performance.
 
-- **Desktop encoders** (e.g., HandBrake) require local installation, tuning knowledge, and heavy local CPU/battery usage.
-- **Public online compressors** often impose opaque retention policies, lack visibility into long-running jobs, or restrict file sizes unpredictably.
-- **In-browser encoders** avoid network upload but are slow and thermally constrained on low-power devices.
-
-**FastZip** offloads image and video compression to replicated cloud workers with strict privacy guarantees: every upload is tied to an authenticated account, served via short-lived private presigned links, and automatically purged from object storage after 24 hours while retaining lightweight job history in PostgreSQL.
+**FastZip** offloads compression to replicated cloud workers. Uploads belong to authenticated accounts, downloads use short-lived private presigned links, and media expires after 24 hours while PostgreSQL retains job history.
 
 ---
 
@@ -120,8 +116,8 @@ Presets govern encoding quality rather than guaranteeing a target file size. Vid
 
 ### Advanced Feature 2: CI/CD Pipeline
 
-- **Continuous Integration (`.github/workflows/ci.yml`):** Pull requests and pushes to `develop` run Checks directly. On a `main` push or manual release, the Release workflow calls Checks once for the release commit. The checks include Ruff lint and format checks, the PostgreSQL 17 pytest suite, `requirements.lock` sync verification, frontend Prettier/TypeScript/Vite checks, full `docker compose` build and real MinIO upload-to-download smoke test (`scripts/smoke.py`), provider-side signed-link expiry check (`scripts/check_link_expiry.py`), encrypted backup/restore drill (`scripts/recovery_smoke.py`), and `docker stack config` validation.
-- **Continuous Delivery & Rollback (`.github/workflows/release.yml`, `scripts/deploy.sh`):** After Checks passes, Release invokes `publish.yml` for the same commit. Image builds and deployment share the `production-release` queue. The workflow builds and pushes multi-platform (`linux/amd64`, `linux/arm64`) SHA-tagged images (`api`, `worker`, `backup`, `frontend`) to GHCR. When `DEPLOY_ENABLED=true`, the deploy job transfers `deploy/` and `scripts/` over SSH with strict host-key verification, runs one-shot Alembic migrations, deploys the Swarm stack, waits for service convergence (`scripts/wait_stack.py`), and runs an HTTPS smoke test. Swarm can roll back an unhealthy service update. If the smoke test fails, `scripts/deploy.sh` restores the tag in `/opt/fastzip/current-tag` with the writable `/tmp` mounts and reruns the upload, compression, and signed download before confirming recovery. The candidate release still reports failure. [Measured rollback results](#fault-recovery-in-an-isolated-swarm)
+- **Continuous Integration (`.github/workflows/ci.yml`):** Pull requests and `develop` pushes run Checks directly; `main` pushes and manual releases call Checks once. Checks cover Ruff, PostgreSQL 17 pytest, `requirements.lock` synchronization, frontend Prettier/TypeScript/Vite, real MinIO Compose smoke, signed-link expiry, encrypted backup/restore, and production stack validation.
+- **Continuous Delivery & Rollback (`.github/workflows/release.yml`, `scripts/deploy.sh`):** After Checks passes, `publish.yml` pushes SHA-tagged `api`, `worker`, `backup`, and `frontend` images for `amd64`/`arm64` to GHCR. With `DEPLOY_ENABLED=true`, the serialized release workflow transfers deployment files over SSH with strict host-key verification, applies Alembic migrations, deploys Swarm, waits for convergence, and runs HTTPS smoke tests. Swarm rolls back unhealthy updates; a failed smoke test restores `/opt/fastzip/current-tag` with writable `/tmp` mounts and verifies upload, compression and download. The rejected release still reports failure. [Measured rollback results](#fault-recovery-in-an-isolated-swarm)
 
 ### Advanced Feature 3: Backup and Recovery
 
@@ -138,7 +134,7 @@ Presets govern encoding quality rather than guaranteeing a target file size. Vid
 3. **Track the job and download.** Open **File history** to follow the job as the list refreshes. Completed jobs show file sizes, savings, and processing time. Choose **Download** for the compressed WebP or MP4, or **Original** for the uploaded file. If compression saves no space, the button reads **Download original**. Downloads are available for 24 hours after upload.
 4. **Open the administrator dashboard (operators only).** Create an admin with `docker compose exec api fastzip create-admin admin@example.com` locally, or `docker exec -it <api-container> fastzip create-admin admin@example.com` on Swarm. Pressing Ctrl+C or ending input at either password prompt cancels creation. Sign in with the admin account and open **Administration**.
 
-   The job overview and error log refresh every 10 seconds. The overview shows queue depth, 24-hour throughput and failure rate, worker heartbeats, and the latest backup. The log shows up to 50 events per page for the selected service and time range. **Next** becomes available when another matching event exists. The dashboard requests Droplet CPU, memory, and disk metrics every 60 seconds.
+   Job overview and error logs refresh every 10 seconds; Droplet metrics every 60 seconds. Logs are filterable and paginated (50 events per page).
 
 ---
 
@@ -203,51 +199,20 @@ PostgreSQL setup, run commands, and recorded results.
 
 #### Boundary and Failure-Case Regression Tests
 
-At commit `2a5e057`, pytest collects **245 backend tests**. Release #17 passed the
-suite on PostgreSQL 17, built the frontend, and verified a MinIO upload and download,
-signed-link expiry, and encrypted backup and restore in Compose. It published all four
-images to GHCR and skipped the production deployment. [Test job](https://github.com/NatMartini/fastzip1779/actions/runs/45320716958/job/138198305101) · [Release #17](https://github.com/NatMartini/fastzip1779/actions/runs/45320716958)
+At commit `2a5e057`, **245 backend tests** passed on PostgreSQL 17 in Release #17, alongside frontend build, real MinIO smoke, signed-link expiry, and encrypted recovery checks. All four GHCR images were published; production deployment was skipped. [Test job](https://github.com/NatMartini/fastzip1779/actions/runs/45320716958/job/138198305101) · [Release #17](https://github.com/NatMartini/fastzip1779/actions/runs/45320716958)
 
-The six suites below cover **113 cases**, counting each parameterized input separately.
-Another ten cover bucket initialization from the CLI and Compose, including region selection,
-concurrent creation, and startup retries. [Storage initialization tests](tests/test_storage_init.py)
+Six boundary suites cover **113 cases** (including parameterized inputs):
 
 | Suite | Cases | Coverage |
 | --- | ---: | --- |
-| [`test_media_boundaries.py`](tests/test_media_boundaries.py) | 47 | Image sizes just below/at/above 20 MiB; video sizes below/at/above 100 MiB; 25 MP image boundaries; 120-second duration and landscape/portrait 1080p boundaries; zero/multiple video streams; non-finite durations; FFprobe timeout, process failure, invalid JSON, null/missing/wrong-shaped fields; truncated JPEG; encoding timeout and retry without losing the original |
-| [`test_api_boundaries.py`](tests/test_api_boundaries.py) | 31 | Covers password lengths 11/12/128/129, missing or invalid credentials, and duplicate emails with different casing. Checks UUIDs, pagination, download kinds, forged MIME types and extensions, FFprobe failures (422 with no stored object or job), and missing download objects. Exercises original/result selection across history, job details, and downloads. |
-| [`test_rate_limit_boundaries.py`](tests/test_rate_limit_boundaries.py) | 6 | Last allowed attempt; rejection before the window ends; reset at the exact next window; `Retry-After`; eight concurrent database connections sharing one quota; registration reset; login limits across IPs and email case |
-| [`test_cli_admin_boundaries.py`](tests/test_cli_admin_boundaries.py) | 13 | Creating an admin with a 12- or 128-character password permits HTTP login and admin access. Rejection cases cover lengths 11/129, mismatched confirmation, invalid email, duplicate accounts, and EOF or Ctrl+C at either password prompt. |
-| [`test_password_boundaries.py`](tests/test_password_boundaries.py) | 6 | Invalid login password lengths preserving the current session; safe rejection of damaged stored hashes; successful login upgrading an outdated Argon2 hash |
-| [`test_filename_handling.py`](tests/test_filename_handling.py) | 10 | Job history and signed download names after directory removal, control-character removal, truncation to 160 characters, or fallback to `upload`. Covers Unix and Windows paths, Unicode, punctuation, original files, and WebP/MP4 results. |
+| [`test_media_boundaries.py`](tests/test_media_boundaries.py) | 47 | Image/video size, pixel, duration and resolution limits; malformed media, FFprobe errors, encoding timeout and retry |
+| [`test_api_boundaries.py`](tests/test_api_boundaries.py) | 31 | Credential and password boundaries, duplicate emails, UUIDs, pagination, MIME forgery, download and missing-object handling |
+| [`test_rate_limit_boundaries.py`](tests/test_rate_limit_boundaries.py) | 6 | Exact window boundaries, `Retry-After`, concurrent quota enforcement and email case |
+| [`test_cli_admin_boundaries.py`](tests/test_cli_admin_boundaries.py) | 13 | Password limits, confirmation, email validation, duplicate accounts and cancelled prompts |
+| [`test_password_boundaries.py`](tests/test_password_boundaries.py) | 6 | Invalid password lengths, damaged hashes and Argon2 hash upgrades |
+| [`test_filename_handling.py`](tests/test_filename_handling.py) | 10 | Path and control-character removal, truncation, fallback, Unicode and signed download names |
 
-Run these six suites from the repository root, using the same **disposable**
-`TEST_DATABASE_URL` as above (fixtures truncate its application tables):
-
-```sh
-uv run --extra dev pytest -q \
-  tests/test_media_boundaries.py tests/test_api_boundaries.py \
-  tests/test_rate_limit_boundaries.py tests/test_cli_admin_boundaries.py \
-  tests/test_password_boundaries.py tests/test_filename_handling.py
-
-# Run the complete regression suite, including the existing real FFmpeg test.
-uv run --extra dev pytest -q
-```
-
-**Earlier local runs (November 22, 2026).** The first five boundary suites reported
-`96 passed`, and the full suite at that point reported `203 passed` (22.10 seconds), using
-Python 3.12.16, native PostgreSQL 16.2, Moto S3, Pillow, and real FFmpeg/FFprobe
-for the existing encoding integration test. One existing Starlette TestClient
-deprecation warning was emitted. The media boundary suite uses real image decoding
-and sparse files for byte limits; its FFprobe metadata/failure cases are stubbed,
-so they do not measure encoding performance of 100 MiB or two-minute videos.
-A later local run with the three restored-media audit tests reported `206 passed` in 21.59 seconds.
-
-The tests exposed two input-error handling gaps, fixed with minimal changes:
-invalid FFprobe document/field types now become `InvalidMedia` / HTTP 422 instead
-of unhandled exceptions, and invalid stored Argon2 hash encodings now reject login
-with HTTP 401 instead of returning HTTP 503. A separate 12-case suite covers
-interrupted commits and object cleanup. [Interrupted commit tests and results](docs/security-qa.md#interrupted-media-commits)
+Another ten tests cover [storage initialization](tests/test_storage_init.py), and twelve cover [interrupted media commits](docs/security-qa.md#interrupted-media-commits). Boundary tests use real image decoding, sparse files for size limits, and stubbed FFprobe metadata/failures; they do not measure maximum-size video encoding performance. Earlier local runs and test setup are recorded in [Security regression QA](docs/security-qa.md). The tests led to two fixes: malformed FFprobe fields now return HTTP 422, and damaged Argon2 hashes reject login with HTTP 401 rather than HTTP 503.
 
 Run end-to-end smoke, link-expiry, and encrypted recovery drills against a running Compose stack:
 
@@ -299,29 +264,25 @@ Full step-by-step cloud setup, secrets management, rollback procedures, and benc
 
 ### Fault recovery in an isolated Swarm
 
-On November 22, 2026, we ran the four faults below on two local Ubuntu 24.04.5 arm64 VMs using Docker Engine 29.1.3 and FastZip release `e9437ef`. We repeated the fourth fault on a fresh two-node Swarm after fixing the deployment script. PostgreSQL 17.12 used a dedicated ext4 filesystem, private MinIO buckets held the media and backups, and the API image trusted the lab's Caddy certificate authority.
+On November 22, 2026, we tested release `e9437ef` on two local Ubuntu 24.04.5 arm64 VMs with Docker Engine 29.1.3, PostgreSQL 17.12 on dedicated ext4 storage, private MinIO buckets, two API and two worker replicas, and HTTPS. The fourth fault was repeated on a fresh two-node Swarm after fixing the deployment script. Times are measured from the fault or deployment request.
 
-Before fault injection, all six services were running, including two API and two worker replicas. An HTTPS upload completed and its signed download returned a 944-byte WebP. Times below are measured from the fault or deployment request.
-
-| Fault injected | Result | What we observed |
+| Fault injected | Result | Observations |
 | --- | --- | --- |
-| Killed a worker with `SIGKILL` while FFmpeg was encoding a 30-second 720p video | **Pass** | The container exited with code 137. A different worker reclaimed job `ef51495e-0239-4530-a551-add6f3c42f81` at 60.88 s. At 66.40 s the signed download returned a 6,171,963-byte H.264 video. MinIO contained exactly one result for this job, from attempt 2. |
-| Forced Swarm to replace the PostgreSQL container on the same volume | **Pass** | Container `8618f71de06b` was replaced by `bde5d36ae802` on `fastzip_database`. The database system ID and counts matched before and after (2 users, 2 sessions, 3 jobs). At 15.17 s the original session had retrieved its job history and downloaded the same video with a matching SHA-256. A fresh login also succeeded. |
-| Updated the frontend service to lab image `ec76339`, whose health check always exited 1 | **Pass** | Swarm started rolling back at 21.36 s and reported `rollback_completed` on `e9437ef` at 49.58 s. The release verifier rejected the candidate. By 50.93 s a fresh PNG upload had completed and its signed download returned a 944-byte WebP. |
-| Deployed lab release `1d7a9c7`, whose workers passed health checks but failed to encode | **Pass on retest** | Both workers were healthy and API readiness returned HTTP 200. The failed compression job triggered automatic rollback to `e9437ef`. By 174.10 s the script had verified a fresh upload, compression, and signed download on the restored release. |
+| Worker `SIGKILL` during a 30-second 720p encode | **Pass** | Another worker reclaimed the job at 60.88 s; signed H.264 download succeeded at 66.40 s. MinIO held exactly one result, from attempt 2. |
+| PostgreSQL container replacement on the same volume | **Pass** | Database system ID and counts (2 users, 2 sessions, 3 jobs) matched. Existing session, history and SHA-256-verified video download worked by 15.17 s; fresh login succeeded. |
+| Frontend image with failing health check (`ec76339`) | **Pass** | Rollback began at 21.36 s and completed at 49.58 s. The verifier rejected the candidate; a fresh PNG upload and signed WebP download worked by 50.93 s. |
+| Healthy workers that fail encoding (`1d7a9c7`) | **Pass on retest** | API readiness was HTTP 200, but the failed compression triggered automatic rollback to `e9437ef`; fresh upload, compression and download were verified by 174.10 s. |
 
-**Why the first run failed.** Smoke job `6979b2be-9964-4100-950b-c1058b08b1e5` failed after three attempts. The deploy script exited 1 at 123.56 s, and the next upload returned HTTP 503. At the time, only the forward deployment added writable `/tmp` mounts after applying the stack. Both restored API replicas hit `EROFS`, and backup could not write its heartbeat. A manual redeployment restored service in 84.54 s. A second upload from the existing account also succeeded.
+**Initial failure and correction:** The first smoke-triggered rollback left restored API and backup containers without writable `/tmp` mounts, causing `EROFS` and HTTP 503. Manual redeployment restored service in 84.54 s. We fixed the deployment script to apply writable mounts during both rollout and rollback, including archived stacks predating the mount file. On retest, all six services converged, a smoke upload produced a 944-byte WebP in 2.279 s, and the rejected release exited 1 while `/opt/fastzip/current-tag` remained `e9437ef`. No manual deployment was needed. [Deployment script](scripts/deploy.sh) · [Swarm mount configuration](deploy/tmpfs.yaml)
 
-**Automatic rollback with the fix.** The archived `e9437ef` stack predated the new mount file. At 91.90 s we observed that candidate job `3d9388aa-356a-48f4-8768-3d4f4608ca17` had failed after three attempts and the worker service was switching back. The script applied the writable mounts with the archived stack. All six services converged. Its rollback smoke job `00903b7c-674e-4e58-a65f-2dde8d59f2ba` uploaded a 2,791-byte PNG and downloaded the 944-byte result in 2.279 s. The script exited 1 for the rejected candidate and `/opt/fastzip/current-tag` still pointed to `e9437ef`. Recovery required no manual deployment. [Deployment script](scripts/deploy.sh) · [Swarm mount configuration](deploy/tmpfs.yaml)
+An existing session then submitted two fresh jobs, both successful on their first attempt with HTTP 200 downloads:
 
-We then used a session opened before deployment to submit two fresh jobs. Both completed on their first attempt and both signed downloads returned HTTP 200.
-
-| New upload after rollback | Downloaded output | Verification |
+| Upload | Output | Verification |
 | --- | --- | --- |
-| 2,790-byte PNG | 944-byte WebP | Pillow decoded the 800 × 600 image. The download finished 176.91 s after the deployment request. |
-| 747,646-byte MP4 | 234,843-byte MP4 | The upload returned HTTP 202. FFprobe reported H.264 at 640 × 360 for 4.00 s. FFmpeg decoded all 96 frames. |
+| 2,790-byte PNG | 944-byte WebP | Pillow decoded 800 × 600; download finished at 176.91 s. |
+| 747,646-byte MP4 | 234,843-byte MP4 | FFprobe confirmed H.264, 640 × 360, 4.00 s; FFmpeg decoded all 96 frames. |
 
-On the restored release, UID `10001` created, read, and deleted a temporary file in all six application containers. Each root filesystem was read-only. Each `/tmp` had mode `1777` and the expected capacity, with 256 MiB per API and worker replica, 128 MiB for backup, and 64 MiB for cleanup.
+All six restored application containers retained read-only root filesystems and writable `/tmp` (mode `1777`) for UID `10001`, with the expected capacity: 256 MiB per API/worker, 128 MiB backup, 64 MiB cleanup.
 
 ---
 
