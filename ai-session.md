@@ -39,27 +39,8 @@ This file documents four representative AI interactions that meaningfully influe
 - **Incorrect / incomplete:** The first GitHub Actions CI run failed in `compose-smoke` because MinIO discontinued its public Docker Hub container image, and a subsequent YAML syntax quirk broke the `backup` service's `tmpfs` mount option in Compose. In addition, `moto` alone could not prove provider-side presigned URL expiry or real `pg_dump`/`age` container recovery.
 - **Verified & fixed:** Replaced the removed image with a pinned upstream MinIO source build (`deploy/minio.Dockerfile`), fixed the Compose `tmpfs` syntax (`0636d94`), and expanded `.github/workflows/ci.yml` to run real MinIO upload-to-download smoke (`scripts/smoke.py`), provider-side link-expiry enforcement (`scripts/check_link_expiry.py`), and a fresh-database encrypted restore drill (`scripts/recovery_smoke.py`). Confirmed all 20 PostgreSQL 17 tests, Ruff checks, frontend build, and container CI checks passed (GitHub Actions run `43671446276`).
 
----
 
-## Session 3: Frontend Upload/Quota Bug Review and Windows Cloud Release Entry Point (2026-11-20)
-
-### Prompt
-
-> 阅读proposal，优化当前的前端并检查这个项目还有什么没做的。我现在需要：一键部署到云端，需要填信息我自己填，先跑本地。
-
-### AI Response
-
-> Compared `proposal/FastZip_Proposal.md`, the ECE1779 course rubric, and the codebase. Redesigned the React frontend (`frontend/src/main.tsx`, `frontend/src/style.css`, `frontend/src/api.ts`), added a local Windows launcher (`start.bat`), and built a Windows cloud release script (`scripts/deploy-cloud.ps1` + `deploy/cloud.psd1.example`) that validates manager prerequisites over SSH, packages `deploy/` and `scripts/` from a pinned Git commit with SHA-256 verification, and invokes `scripts/deploy.sh`. Also surfaced an audit checklist in `docs/validation.md` noting remaining gaps (DO CPU alert metric name, backup heartbeat/cadence, smoke-test signed URL logging, and remaining cloud acceptance tests).
-
-### What Your Team Did With It
-
-- **Useful:** Delivered a cleaner single-page UI, a zero-friction local launcher (`start.bat`), and a repeatable operator deployment entry point while explicitly flagging gaps rather than claiming cloud deployment was already verified.
-- **Bugs identified during review:** Found two frontend state defects in the earlier implementation: (1) awaiting the job-history refresh inside the upload handler caused a transient history-fetch error to look like a failed upload, and (2) active job quota was computed from only the currently rendered page of history instead of the account-wide count.
-- **Verified & fixed:** Updated `/api/jobs` to return server-computed `active_count` and `active_limit`, separated upload and history-refresh error states in `frontend/src/main.tsx`, added a PostgreSQL pagination regression check in `tests/test_api.py`, verified desktop and 390px mobile layouts plus image/video workflows against live local Docker Compose (`http://localhost:8088`), and tested `deploy-cloud.ps1` preflight and packaging logic (`4b2afbe`).
-
----
-
-## Session 4: Production Swarm Rollout, DigitalOcean Alert Audit, and CI Gate Verification (2026-11-20 – 2026-11-21)
+## Session 3: Production Swarm Rollout, DigitalOcean Alert Audit, and CI Gate Verification (2026-11-20 – 2026-11-21)
 
 ### Prompt
 
