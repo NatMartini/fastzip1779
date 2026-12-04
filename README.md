@@ -6,7 +6,7 @@ Private, asynchronous image and video compression built as a stateful cloud-nati
 **Live Deployment:** [https://fastzip1779.site](https://fastzip1779.site)  
 **Repository:** [https://github.com/NatMartini/fastzip1779](https://github.com/NatMartini/fastzip1779)
 
-[Demo video (MP4, 4 min 16 s)](docs/demo/Fastzip-demo-under-25MB.mp4) · [Chapters](#video-demo)
+[Demo video (MP4, 4 min 16 s)](docs/demo/FastZip-Live-Demo.mp4) · [Chapters](#video-demo)
 
 ---
 
@@ -288,7 +288,7 @@ All six restored application containers retained read-only root filesystems and 
 
 ## Video Demo
 
-The recording uses English on-screen captions. It starts on the public FastZip site and switches to an isolated two-node Swarm for the operator dashboard and infrastructure checks. [Download the MP4 (4 min 16 s, 24.15 MB)](docs/demo/Fastzip-demo-under-25MB.mp4?raw=true)
+The recording uses English on-screen captions. It starts on the public FastZip site and switches to an isolated two-node Swarm for the operator dashboard and infrastructure checks. [Download the MP4 (4 min 16 s, 24.15 MB)](docs/demo/FastZip-Live-Demo.mp4?raw=true)
 
 | Start | What to watch |
 | --- | --- |
