@@ -311,7 +311,7 @@ AI tools (OpenAI Codex / LLM assistants) were used selectively to accelerate exp
   3. An initial frontend upload handler awaited job-history refresh inside the upload try/catch block (surfacing refresh errors as upload failures) and calculated active quota from only the current paginated list.
 - **How correctness was verified:** Verification combines Ruff lint/format checks, PostgreSQL-backed integration and regression tests (row-lock races, stale-worker fencing, CSRF/RBAC, boundary cases, real FFmpeg encoding), frontend Prettier/TypeScript/Vite builds, real MinIO Compose smoke + signed-link expiry + encrypted recovery drills in GitHub Actions CI, desktop/mobile browser testing, and live deployment verification on DigitalOcean Swarm (`https://fastzip1779.site`). [Test counts and CI results](#boundary-and-failure-case-regression-tests)
 
-See [`ai-session.md`](ai-session.md) for four concrete, structured AI interactions documenting prompts, responses, critical evaluation, and verification.
+See [`ai-session.md`](ai-session.md) for three concrete, structured AI interactions documenting prompts, responses, critical evaluation, and verification.
 
 ---
 
